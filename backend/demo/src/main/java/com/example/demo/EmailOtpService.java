@@ -1,35 +1,28 @@
 
 package com.example.demo;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeMessage;
+
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
-import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 
 @Service
 public class EmailOtpService {
 
-    private final String apiKey;
+    private final JavaMailSender mailSender;
     private final String fromEmail;
-    private final HttpClient httpClient;
-    private final ObjectMapper objectMapper;
 
     public EmailOtpService(
-            @Value("${RESEND_API_KEY:}") String apiKey,
-            @Value("${app.otp.email.from:onboarding@resend.dev}")
-            String fromEmail) {
+            JavaMailSender mailSender,
+            @Value("${app.otp.email.from}") String fromEmail) {
 
-        this.apiKey = apiKey;
+        this.mailSender = mailSender;
         this.fromEmail = fromEmail;
-        this.httpClient = HttpClient.newHttpClient();
-        this.objectMapper = new ObjectMapper();
     }
 
     public void sendOtp(String toEmail, String otp) {
@@ -40,49 +33,33 @@ public class EmailOtpService {
                     "Recipient email and OTP are required");
         }
 
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalStateException(
-                    "RESEND_API_KEY is not configured");
-        }
-
         try {
-            Map<String, Object> payload = Map.of(
-                    "from", "StreamVault <" + fromEmail + ">",
-                    "to", new String[]{toEmail},
-                    "subject", "Your StreamVault OTP",
-                    "text", "Your StreamVault OTP is " + otp
-                            + ". Do not share this code with anyone."
+            MimeMessage message = mailSender.createMimeMessage();
+
+            MimeMessageHelper helper = new MimeMessageHelper(
+                    message,
+                    false,
+                    StandardCharsets.UTF_8.name()
             );
 
-            String json = objectMapper.writeValueAsString(payload);
+            helper.setFrom(fromEmail, "StreamVault");
+            helper.setTo(toEmail);
+            helper.setSubject("Your StreamVault OTP");
 
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create("https://api.resend.com/emails"))
-                    .header("Authorization", "Bearer " + apiKey)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            json, StandardCharsets.UTF_8))
-                    .build();
+            helper.setText(
+                    "Your StreamVault OTP is: " + otp
+                    + "\n\nDo not share this code with anyone."
+                    + "\n\nIf you did not request this code, ignore this email."
+            );
 
-            HttpResponse<String> response = httpClient.send(
-                    request,
-                    HttpResponse.BodyHandlers.ofString());
+            mailSender.send(message);
 
-            if (response.statusCode() < 200
-                    || response.statusCode() >= 300) {
-                throw new IllegalStateException(
-                        "Resend email API returned HTTP "
-                                + response.statusCode()
-                                + ": " + response.body());
-            }
-
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        } catch (MessagingException e) {
             throw new IllegalStateException(
-                    "Resend email request was interrupted", e);
-        } catch (IOException e) {
+                    "Could not create StreamVault OTP email", e);
+        } catch (java.io.UnsupportedEncodingException e) {
             throw new IllegalStateException(
-                    "Could not communicate with Resend email API", e);
+                    "Invalid sender email encoding", e);
         }
     }
 }

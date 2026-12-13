@@ -1,3 +1,4 @@
+
 package com.example.demo;
 
 import jakarta.servlet.http.HttpSession;
@@ -31,9 +32,6 @@ public class UserAuthController {
     private static final Pattern EMAIL_PATTERN =
             Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
-    private static final Pattern PHONE_PATTERN =
-            Pattern.compile("^\\+?[0-9][0-9 ()-]{6,18}[0-9]$");
-
     private final OtpService otpService;
     private final EmailOtpService emailOtpService;
     private final UserRepository userRepository;
@@ -55,7 +53,6 @@ public class UserAuthController {
             @RequestBody Map<String, String> request) {
 
         String email = normalizeEmail(request.get("email"));
-        String phone = normalizePhone(request.get("phoneNumber"));
 
         if (!validEmail(email)) {
             return ResponseEntity.badRequest().body(
@@ -68,15 +65,6 @@ public class UserAuthController {
                     Map.of(
                             "message",
                             "Use the separate administrator sign-in."
-                    )
-            );
-        }
-
-        if (!validPhone(phone)) {
-            return ResponseEntity.badRequest().body(
-                    Map.of(
-                            "message",
-                            "Enter a valid phone number including country code if needed."
                     )
             );
         }
@@ -110,21 +98,21 @@ public class UserAuthController {
 
     @PostMapping("/verify-email-otp")
     public ResponseEntity<Map<String, String>> verifyEmailOtp(
-        @RequestBody Map<String, String> request,
-        HttpSession session,
-        HttpServletRequest servletRequest) {
+            @RequestBody Map<String, String> request,
+            HttpSession session,
+            HttpServletRequest servletRequest) {
+
         String email = normalizeEmail(request.get("email"));
         String phone = normalizePhone(request.get("phoneNumber"));
         String code = request.get("otp");
 
         if (!validEmail(email)
-                || !validPhone(phone)
                 || code == null
                 || !code.matches("\\d{6}")) {
             return ResponseEntity.badRequest().body(
                     Map.of(
                             "message",
-                            "Enter a valid email, phone number, and six-digit code."
+                            "Enter a valid email and six-digit code."
                     )
             );
         }
@@ -154,9 +142,11 @@ public class UserAuthController {
             account = new UserAccount(email, phone);
         } else {
             // Email OTP is the authentication factor.
-            // The phone number has not been SMS-verified.
-            account.setPhoneNumber(phone);
-            account.setPhoneVerified(false);
+            // Phone number is optional and is not verified.
+            if (!phone.isBlank()) {
+                account.setPhoneNumber(phone);
+                account.setPhoneVerified(false);
+            }
             account.setUpdatedAt(Instant.now());
         }
 
@@ -270,9 +260,5 @@ public class UserAuthController {
 
     private static boolean validEmail(String email) {
         return EMAIL_PATTERN.matcher(email).matches();
-    }
-
-    private static boolean validPhone(String phone) {
-        return PHONE_PATTERN.matcher(phone).matches();
     }
 }

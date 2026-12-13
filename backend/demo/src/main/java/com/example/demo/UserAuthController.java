@@ -2,6 +2,7 @@
 package com.example.demo;
 
 import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.time.Instant;
 import java.util.List;
@@ -21,7 +22,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import jakarta.servlet.http.HttpServletRequest;
 
 @RestController
 @RequestMapping("/api/user-auth")
@@ -42,12 +42,14 @@ public class UserAuthController {
             EmailOtpService emailOtpService,
             UserRepository userRepository,
             @Value("${app.admin.email}") String adminEmail) {
+
         this.otpService = otpService;
         this.emailOtpService = emailOtpService;
         this.userRepository = userRepository;
         this.adminEmail = adminEmail.trim().toLowerCase();
     }
 
+    // REQUEST EMAIL OTP
     @PostMapping("/request-email-otp")
     public ResponseEntity<Map<String, String>> requestEmailOtp(
             @RequestBody Map<String, String> request) {
@@ -60,6 +62,7 @@ public class UserAuthController {
             );
         }
 
+        // Administrator must use the separate admin login.
         if (email.equals(adminEmail)) {
             return ResponseEntity.status(403).body(
                     Map.of(
@@ -73,7 +76,9 @@ public class UserAuthController {
 
         try {
             emailOtpService.sendOtp(email, otp);
+
         } catch (Exception exception) {
+
             otpService.invalidateOtp(USER_OTP_PREFIX + email);
 
             System.err.println(
@@ -96,6 +101,7 @@ public class UserAuthController {
         );
     }
 
+    // VERIFY EMAIL OTP
     @PostMapping("/verify-email-otp")
     public ResponseEntity<Map<String, String>> verifyEmailOtp(
             @RequestBody Map<String, String> request,
@@ -103,12 +109,13 @@ public class UserAuthController {
             HttpServletRequest servletRequest) {
 
         String email = normalizeEmail(request.get("email"));
-        String phone = normalizePhone(request.get("phoneNumber"));
         String code = request.get("otp");
 
+        // Phone number is no longer required.
         if (!validEmail(email)
                 || code == null
                 || !code.matches("\\d{6}")) {
+
             return ResponseEntity.badRequest().body(
                     Map.of(
                             "message",
@@ -117,6 +124,7 @@ public class UserAuthController {
             );
         }
 
+        // Prevent administrator login through user authentication.
         if (email.equals(adminEmail)) {
             return ResponseEntity.status(403).body(
                     Map.of(
@@ -126,6 +134,7 @@ public class UserAuthController {
             );
         }
 
+        // Verify the email OTP.
         if (!otpService.verifyOtp(USER_OTP_PREFIX + email, code)) {
             return ResponseEntity.status(401).body(
                     Map.of(
@@ -135,28 +144,29 @@ public class UserAuthController {
             );
         }
 
+        // Find an existing account or create a new account.
         UserAccount account =
                 userRepository.findByEmailIgnoreCase(email).orElse(null);
 
         if (account == null) {
-            account = new UserAccount(email, phone);
+
+            // New accounts do not need a phone number.
+            account = new UserAccount(email, "");
+
         } else {
-            // Email OTP is the authentication factor.
-            // Phone number is optional and is not verified.
-            if (!phone.isBlank()) {
-                account.setPhoneNumber(phone);
-                account.setPhoneVerified(false);
-            }
+
+            // Preserve any existing phone number.
             account.setUpdatedAt(Instant.now());
         }
 
         account.setEmail(email);
+
         account = userRepository.save(account);
 
-        // Prevent session fixation after sign-in.
+        // Prevent session fixation after successful authentication.
         servletRequest.changeSessionId();
 
-        // Remove administrator markers from this session.
+        // Remove administrator information from this session.
         session.removeAttribute("STREAMVAULT_ADMIN");
         session.removeAttribute("STREAMVAULT_ADMIN_EMAIL");
 
@@ -173,8 +183,10 @@ public class UserAuthController {
                 SecurityContextHolder.createEmptyContext();
 
         context.setAuthentication(authentication);
+
         SecurityContextHolder.setContext(context);
 
+        // Save authentication in the HTTP session.
         session.setAttribute(
                 HttpSessionSecurityContextRepository
                         .SPRING_SECURITY_CONTEXT_KEY,
@@ -184,6 +196,8 @@ public class UserAuthController {
         session.setAttribute("STREAMVAULT_USER", true);
         session.setAttribute("STREAMVAULT_USER_ID", account.getId());
         session.setAttribute("STREAMVAULT_USER_EMAIL", account.getEmail());
+
+        // Retain this session attribute for compatibility.
         session.setAttribute(
                 "STREAMVAULT_USER_PHONE",
                 account.getPhoneNumber() == null
@@ -196,6 +210,7 @@ public class UserAuthController {
         );
     }
 
+    // CHECK USER LOGIN STATUS
     @GetMapping("/status")
     public ResponseEntity<Map<String, Object>> status(
             HttpSession session) {
@@ -234,6 +249,7 @@ public class UserAuthController {
         );
     }
 
+    // USER LOGOUT
     @PostMapping("/logout")
     public ResponseEntity<Map<String, String>> logout(
             HttpSession session) {
@@ -246,18 +262,14 @@ public class UserAuthController {
         );
     }
 
+    // EMAIL NORMALIZATION
     private static String normalizeEmail(String value) {
-        return value == null ? "" : value.trim().toLowerCase();
+        return value == null
+                ? ""
+                : value.trim().toLowerCase();
     }
 
-    private static String normalizePhone(String value) {
-        if (value == null) {
-            return "";
-        }
-
-        return value.trim().replaceAll("[\\s()\\-]", "");
-    }
-
+    // EMAIL VALIDATION
     private static boolean validEmail(String email) {
         return EMAIL_PATTERN.matcher(email).matches();
     }

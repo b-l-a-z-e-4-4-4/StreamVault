@@ -36,3 +36,5 @@ backend/demo/security-debug.log
 backend/demo/startup-error.log
 backend/demo/src/main/resources/application-local.properties
 frontend/src/App.jsx.backup
+
+backend/demo/startup.log
